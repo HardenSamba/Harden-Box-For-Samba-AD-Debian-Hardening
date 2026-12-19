@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>secop-hardening — ANSSI BP-028 hardening for Debian and Samba AD domain controllers</title>
+<meta name="description" content="Hardens Debian and Ubuntu along the ANSSI BP-028 guide with drop-in files only, every measure reversible, and a profile that keeps a Samba AD domain controller working.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%239f1239'/%3E%3Cpath d='M16 7l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9v-6z' fill='none' stroke='white' stroke-width='2.4' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">HardenSamba module</p>
+    <h1>secop-hardening</h1>
+    <p class="lede">Hardens Debian and Ubuntu along the ANSSI BP-028 guide, with drop-in files
+      only and every measure reversible — and with a profile that keeps a Samba Active
+      Directory domain controller working.</p>
+    <ul class="facts">
+      <li>Version 0.7.1 · pre-release</li>
+      <li>Debian and Ubuntu</li>
+      <li>ANSSI BP-028</li>
+      <li>Debian package</li>
+    </ul>
+    <p class="actions">
+      <a class="button primary" href="https://github.com/HardenSamba/Harden-Box-For-Samba-AD-Debian-Hardening/releases/tag/0.7.1">Download 0.7.1</a>
+      <a class="button" href="https://github.com/HardenSamba/Harden-Box-For-Samba-AD-Debian-Hardening/blob/main/DurcissementLinux_HardenBox.docx">Reference document (French)</a>
+      <a class="button" href="https://github.com/HardenSamba/Harden-Box-For-Samba-AD-Debian-Hardening">Source</a>
+    </p>
+  </div>
+</header>
+
+<nav class="toc" aria-label="Contents">
+  <div class="wrap">
+    <a href="#why">Why</a>
+    <a href="#how">How it works</a>
+    <a href="#dc">Domain controllers</a>
+    <a href="#measures">Measures</a>
+    <a href="#install">Install</a>
+    <a href="#operate">Operate</a>
+    <a href="#safety">Safety nets</a>
+    <a href="#status">Status</a>
+  </div>
+</nav>
+
+<main class="wrap">
+
+<section id="why">
+  <h2>Why</h2>
+  <p>A fresh Debian install follows few of the recommendations in ANSSI's configuration
+    guide for GNU/Linux systems (BP-028). A general-purpose hardening profile is no
+    answer on a domain controller: it lets the kernel's ephemeral ports overlap Samba's
+    dynamic RPC range, and its strict ARP settings make the controller unreliable to reach.</p>
+  <p>secop-hardening applies the guide's measures batch by batch, each one switched on or off
+    in a single configuration file, adapts them to the machine's role, and can take every one
+    of them back.</p>
+</section>
+
+<section id="how">
+  <h2>How it works</h2>
+  <p>The command <code>secop-harden apply</code> reads <code>/etc/secop/hardening.conf</code>
+    and makes two kinds of change:</p>
+  <div class="cards two">
+    <div class="card">
+      <h3>Drop-in files</h3>
+      <p>Every setting goes in a file named <code>99-secop-…</code> in a <code>.d</code>
+        directory: <code>/etc/sysctl.d</code>, <code>/etc/modprobe.d</code>,
+        <code>/etc/ssh/sshd_config.d</code>, <code>/etc/sudoers.d</code>,
+        <code>/etc/profile.d</code>, <code>/etc/audit/rules.d</code>,
+        <code>/etc/default/grub.d</code> and the like. No file of another package is
+        replaced, so deleting the drop-in deletes the setting.</p>
+      <p>One exception: <code>/etc/security/faillock.conf</code>, owned by
+        <code>libpam-runtime</code>, whose original content is saved and restored.</p>
+    </div>
+    <div class="card">
+      <h3>Recorded attributes</h3>
+      <p>Changes to what already exists — file permissions, capabilities, setuid and setgid
+        bits — are recorded first in <code>/var/lib/secop-hardening</code>.
+        <code>secop-harden revert</code> removes the drop-ins and puts every recorded
+        attribute back as it was.</p>
+    </div>
+  </div>
+  <p>Nothing is loaded unchecked:</p>
+  <ul class="checks">
+    <li>Each sudo directive is tested by <code>visudo</code> on its own and kept only if the installed sudo understands it — Ubuntu 26.04's <code>sudo-rs</code> rejects <code>logfile</code>, for one.</li>
+    <li>The nftables ruleset passes <code>nft -c</code> before it is loaded.</li>
+    <li>If <code>update-grub</code> or <code>pam-auth-update</code> fails, the fragment is removed and the previous configuration restored.</li>
+    <li>PAM is changed through <code>pam-auth-update</code> and <code>/usr/share/pam-configs</code>; <code>/etc/pam.d/common-*</code> is never edited.</li>
+    <li>auditd, AIDE, rsyslog, nftables and libpam-pwquality are not dependencies: each is configured when present and reported when absent, so an install from an image needs no network.</li>
+  </ul>
+</section>
+
+<section id="dc">
+  <h2>Domain controllers</h2>
+  <p>The role <code>SECOP_ROLE="samba-ad-dc"</code> — the one the shipped configuration
+    selects — changes what conflicts with Active Directory:</p>
+  <div class="cards two">
+    <div class="card">
+      <h3>Ephemeral ports below 49152</h3>
+      <p>Samba hands out its dynamic RPC services in 49152–65535. If the kernel's ephemeral
+        range overlaps it, an outgoing connection can take a port Samba then tries to reserve,
+        and RPC fails intermittently. The role sets
+        <code>net.ipv4.ip_local_port_range = 32768 49151</code>.</p>
+    </div>
+    <div class="card">
+      <h3>ARP and IPv6 left alone</h3>
+      <p><code>arp_ignore</code>, <code>arp_filter</code> and <code>drop_gratuitous_arp</code>
+        keep the kernel's defaults, so the controller stays reachable on several interfaces and
+        through an address failover. IPv6 stays on unless <code>SECOP_DISABLE_IPV6</code> is
+        forced to <code>yes</code>.</p>
+    </div>
+  </div>
+  <p>When the firewall is enabled, the role opens the Active Directory flows. NetBIOS stays
+    closed, as the reference <code>smb.conf</code> sets <code>disable netbios = yes</code>.
+    The administration port is always open; add 9389 for Active Directory Web Services with
+    <code>SECOP_FIREWALL_TCP</code>.</p>
+  <div class="table-wrap">
+  <table>
+    <caption>Ports the samba-ad-dc role opens</caption>
+    <thead><tr><th>Protocol</th><th>Ports</th><th>Services</th></tr></thead>
+    <tbody>
+      <tr><td>TCP</td><td><code>53, 88, 135, 389, 445, 464, 636, 3268, 3269</code></td><td>DNS, Kerberos, RPC endpoint mapper, LDAP, SMB, kpasswd, LDAPS, global catalog</td></tr>
+      <tr><td>TCP</td><td><code>49152–65535</code></td><td>Dynamic RPC</td></tr>
+      <tr><td>UDP</td><td><code>53, 88, 123, 389, 464</code></td><td>DNS, Kerberos, NTP, CLDAP, kpasswd</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Elsewhere: password quality applies to local accounts only, the domain's policy staying
+    with <code>samba-tool domain passwordsettings</code>; auditd does not watch
+    <code>execve</code>, too voluminous on a controller; AIDE excludes
+    <code>/var/lib/samba</code>.</p>
+</section>
+
+<section id="measures">
+  <h2>Measures</h2>
+  <p>Each measure is a variable in <code>/etc/secop/hardening.conf</code>, then
+    <code>secop-harden apply</code>. The file is a conffile: local changes survive upgrades.
+    <code>SECOP_PROFILE</code> chooses the level, <code>minimal</code> or
+    <code>intermediaire</code> (the default).</p>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Measure</th><th>ANSSI</th><th>Setting</th><th>Default</th></tr></thead>
+    <tbody>
+      <tr><td>Kernel parameters (sysctl)</td><td class="ref">R9–R14</td><td><code>SECOP_SYSCTL</code></td><td><span class="tag on">on</span></td></tr>
+      <tr><td>Rare protocol and FireWire modules blocked; USB storage and Thunderbolt too, unless <code>SECOP_DISABLE_USB="no"</code></td><td class="ref">R58</td><td><code>SECOP_MODPROBE</code></td><td><span class="tag on">on</span></td></tr>
+      <tr><td>Permissions of sensitive files and directories</td><td class="ref">R6, R29, R50</td><td><code>SECOP_PERMISSIONS</code></td><td><span class="tag on">on</span></td></tr>
+      <tr><td>sudo directives, and <code>/usr/bin/sudo</code> restricted to group <code>sudo</code> (skipped if the group is empty)</td><td class="ref">R38–R40</td><td><code>SECOP_SUDO</code></td><td><span class="tag on">on</span></td></tr>
+      <tr><td>umask 0027</td><td class="ref">R36</td><td><code>SECOP_UMASK</code></td><td><span class="tag on">on</span></td></tr>
+      <tr><td>Idle shells closed after 10 minutes</td><td class="ref">R32</td><td><code>SECOP_TMOUT</code></td><td><span class="tag on">on</span></td></tr>
+      <tr><td>auditd rules: identity, elevation, modules, clock, permissions</td><td class="ref">R73</td><td><code>SECOP_AUDITD</code></td><td><span class="tag on">on</span> if installed</td></tr>
+      <tr><td>AIDE exclusions and a daily check</td><td class="ref">R76, R77</td><td><code>SECOP_AIDE</code></td><td><span class="tag on">on</span> if installed</td></tr>
+      <tr><td>IPv6 disabled</td><td class="ref">R13</td><td><code>SECOP_DISABLE_IPV6</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>SSH server hardening</td><td class="ref">R79</td><td><code>SECOP_SSHD</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>sudo strict mode: <code>noexec</code> and <code>requiretty</code></td><td class="ref">R39</td><td><code>SECOP_SUDO_STRICT</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>File capabilities removed</td><td class="ref">R63</td><td><code>SECOP_CAPABILITIES</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>Logs exported to a remote server</td><td class="ref">R71</td><td><code>SECOP_RSYSLOG_REMOTE</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>Boot parameters: Yama, memory mitigations</td><td class="ref">R8, R11</td><td><code>SECOP_GRUB</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>Simultaneous multithreading off (<code>mds=full,nosmt</code>)</td><td class="ref">R8</td><td><code>SECOP_GRUB_NOSMT</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>IOMMU forced</td><td class="ref">R7</td><td><code>SECOP_GRUB_IOMMU</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>Password quality (pam_pwquality)</td><td class="ref">R31</td><td><code>SECOP_PWQUALITY</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>Lockout after 5 failures for 15 minutes, root never locked (pam_faillock)</td><td class="ref">R67</td><td><code>SECOP_FAILLOCK</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>nftables firewall, from its own systemd unit; <code>/etc/nftables.conf</code> untouched</td><td class="ref">R79</td><td><code>SECOP_FIREWALL</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>setuid and setgid removed, eight binaries spared</td><td class="ref">R57</td><td><code>SECOP_SUID</code></td><td><span class="tag off">off</span></td></tr>
+      <tr><td>Kernel module loading locked from the next boot</td><td class="ref">R10</td><td><code>SECOP_MODULES_LOCK</code></td><td><span class="tag off">off</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="install">
+  <h2>Install</h2>
+  <div class="callout">
+    <p><strong>Installing applies the hardening at once.</strong> The package runs
+      <code>secop-harden apply</code> with the shipped configuration: role
+      <code>samba-ad-dc</code>, profile <code>intermediaire</code>, and every measure marked
+      <span class="tag on">on</span> above. Among other things, only members of group
+      <code>sudo</code> can still run sudo, USB storage is blocked, and idle shells close after
+      10 minutes. A reboot completes the module blocking.</p>
+  </div>
+  <ol class="steps">
+    <li>
+      <p>Optionally, install the tools you want configured, so the first pass finds them:</p>
+      <pre><code>apt install auditd aide rsyslog nftables libpam-pwquality</code></pre>
+    </li>
+    <li>
+      <p>Download the package and check it:</p>
+      <pre><code>curl -LO https://github.com/HardenSamba/Harden-Box-For-Samba-AD-Debian-Hardening/releases/download/0.7.1/secop-hardening_0.7.1_all.deb
+echo "b32d524c4ab463944f7ce0ec7601402d4d9fa7e662202eb752aa62b82f297d01  secop-hardening_0.7.1_all.deb" | sha256sum -c</code></pre>
+    </li>
+    <li>
+      <p>Install it as root:</p>
+      <pre><code>apt install ./secop-hardening_0.7.1_all.deb</code></pre>
+    </li>
+    <li>
+      <p>See what is in place, then build AIDE's reference database if AIDE is installed:</p>
+      <pre><code>secop-harden status
+secop-harden aide-init</code></pre>
+    </li>
+  </ol>
+</section>
+
+<section id="operate">
+  <h2>Operate</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>secop-harden status</code></td><td>Shows the configuration and the measures in place.</td></tr>
+      <tr><td><code>secop-harden diff</code></td><td>Compares the target kernel parameters with the running kernel.</td></tr>
+      <tr><td><code>secop-harden apply</code></td><td>Regenerates and applies the measures, after a change to the configuration.</td></tr>
+      <tr><td><code>secop-harden revert</code></td><td>Removes the measures and restores the recorded state.</td></tr>
+      <tr><td><code>secop-harden aide-init</code></td><td>Builds AIDE's reference database. Long.</td></tr>
+      <tr><td><code>secop-harden firewall-test</code></td><td>Applies the firewall for 60 seconds, then removes it.</td></tr>
+      <tr><td><code>secop-harden firewall-off</code></td><td>Empties the firewall rules at once.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p><code>apt remove secop-hardening</code> returns the machine to its previous state, except
+    for kernel parameters already applied, which need a reboot.</p>
+</section>
+
+<section id="safety">
+  <h2>Safety nets</h2>
+  <p>The measures that can lock you out are off by default. Each one comes with its way back.</p>
+  <div class="cards two">
+    <div class="card">
+      <h3>Firewall</h3>
+      <p>Run <code>secop-harden firewall-test</code> and check access from another machine
+        within 60 seconds; the rules are removed even if the session drops. Only then set
+        <code>SECOP_FIREWALL="yes"</code>. If cut off: <code>secop-harden firewall-off</code>
+        from the hypervisor console.</p>
+    </div>
+    <div class="card">
+      <h3>PAM</h3>
+      <p>Keep a root session open, apply, and test a login in another terminal. If it fails:
+        <code>secop-harden revert</code> from the open session, or from a rescue console delete
+        <code>/usr/share/pam-configs/secop-*</code> and run
+        <code>pam-auth-update --package</code>.</p>
+    </div>
+    <div class="card">
+      <h3>Boot parameters</h3>
+      <p>They apply at the next boot. If it hangs: <kbd>e</kbd> in the GRUB menu, remove the
+        faulty parameters from the <code>linux</code> line, <kbd>Ctrl</kbd>+<kbd>X</kbd>. Then
+        delete <code>/etc/default/grub.d/99-secop-anssi.cfg</code> and run
+        <code>update-grub</code>.</p>
+    </div>
+    <div class="card">
+      <h3>SSH, setuid, module lock</h3>
+      <p>Check console access before hardening SSH remotely. Removing setuid breaks graphical
+        privilege elevation (pkexec, polkit, Xorg) but not a headless server. The module lock
+        is armed for the next boot; after it, no module loads until the following reboot.</p>
+    </div>
+  </div>
+</section>
+
+<section id="status">
+  <h2>Status</h2>
+  <div class="callout">
+    <p><strong>0.7.1 is a pre-release.</strong> The reference document measured the guide's
+      diagnostic score before and after applying the package, on machines with a graphical
+      environment, which costs three points (R52, R64, R65). On the HardenBox, the hardening
+      was applied step by step and the domain controller ran throughout.</p>
+  </div>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Platform</th><th>Before</th><th>After</th><th>Gain</th></tr></thead>
+    <tbody>
+      <tr><td>Debian 13 with GNOME</td><td class="score">24 / 80</td><td class="score">44 / 80</td><td class="score">+20</td></tr>
+      <tr><td>HardenBox with GNOME</td><td class="score">22 / 80</td><td class="score">41 / 80</td><td class="score">+19</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p>Left out on purpose:</p>
+  <ul>
+    <li><strong>R5</strong>, a GRUB password: it would stop unattended reboots.</li>
+    <li><strong>R28</strong>, partitions and mount options: they are decided at installation, by the ISO's preseed, not by a package.</li>
+    <li><strong>R12</strong> fails with the <code>samba-ad-dc</code> role, which bounds the ephemeral ports: Samba working comes first.</li>
+    <li><strong>R67</strong> stays non-compliant: the diagnostic also wants <code>pam_namespace</code>, which breaks graphical sessions.</li>
+    <li><strong>R37, R46</strong>, mandatory access control, are not covered.</li>
+  </ul>
+  <p>The <a href="https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ISO">HardenBox ISO</a>
+    embeds this package. Written by Tanguy Vuillemin.</p>
+  <p>Licence: not chosen yet; until one is published, all rights are reserved.</p>
+</section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><a href="https://github.com/HardenSamba">HardenSamba</a> ·
+      <a href="https://github.com/HardenSamba/Harden-Box-For-Samba-AD-Debian-Hardening">Source</a> ·
+      <a href="https://github.com/HardenSamba/Harden-Box-For-Samba-AD-Debian-Hardening/releases">Releases</a> ·
+      <a href="https://github.com/HardenSamba/Harden-Box-For-Samba-AD-Debian-Hardening/blob/main/DurcissementLinux_HardenBox.docx">Reference document</a> ·
+      <a href="https://github.com/HardenSamba/Harden-Box-For-Samba-AD-ISO">HardenBox ISO</a></p>
+  </div>
+</footer>
+
+</body>
+</html>
